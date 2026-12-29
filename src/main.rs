@@ -127,9 +127,36 @@ async fn listing(State(state): State<AppState>) -> impl IntoResponse {
     )
 }
 
+fn calendar_response(req_headers: &HeaderMap, filename: &str, calendar_data: String) -> Response {
+    let etag = calendar::compute_etag(&calendar_data);
+    let mut headers = HeaderMap::new();
+    headers.insert(header::ETAG, etag.parse().unwrap());
+
+    if let Some(inm) = req_headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+    {
+        if calendar::etag_matches(inm, &etag) {
+            return (StatusCode::NOT_MODIFIED, headers).into_response();
+        }
+    }
+
+    headers.insert(
+        header::CONTENT_TYPE,
+        "text/calendar; charset=utf-8".parse().unwrap(),
+    );
+    headers.insert(
+        header::CONTENT_DISPOSITION,
+        format!("attachment; filename={}", filename).parse().unwrap(),
+    );
+
+    (StatusCode::OK, headers, calendar_data).into_response()
+}
+
 async fn get_calendar(
     State(state): State<AppState>,
     Path((key, cal_name)): Path<(String, String)>,
+    req_headers: HeaderMap,
 ) -> Response {
     // Constant-time comparison for key validation
     let key_valid: bool = key.as_bytes().ct_eq(state.config.key.as_bytes()).into();
@@ -148,17 +175,7 @@ async fn get_calendar(
             .await
         {
             Ok(calendar_data) => {
-                let mut headers = HeaderMap::new();
-                headers.insert(
-                    header::CONTENT_TYPE,
-                    "text/calendar; charset=utf-8".parse().unwrap(),
-                );
-                headers.insert(
-                    header::CONTENT_DISPOSITION,
-                    "attachment; filename=all-calendars.ics".parse().unwrap(),
-                );
-
-                (StatusCode::OK, headers, calendar_data).into_response()
+                calendar_response(&req_headers, "all-calendars.ics", calendar_data)
             }
             Err(e) => {
                 tracing::error!("Failed to generate all-calendars: {:?}", e);
@@ -181,17 +198,7 @@ async fn get_calendar(
                     .await
                 {
                     Ok(calendar_data) => {
-                        let mut headers = HeaderMap::new();
-                        headers.insert(
-                            header::CONTENT_TYPE,
-                            "text/calendar; charset=utf-8".parse().unwrap(),
-                        );
-                        headers.insert(
-                            header::CONTENT_DISPOSITION,
-                            "attachment; filename=calendar.ics".parse().unwrap(),
-                        );
-
-                        (StatusCode::OK, headers, calendar_data).into_response()
+                        calendar_response(&req_headers, "calendar.ics", calendar_data)
                     }
                     Err(e) => {
                         tracing::error!("Failed to generate calendar '{}': {:?}", cal_name, e);

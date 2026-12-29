@@ -45,11 +45,11 @@ fn default_request_timeout() -> u64 {
 
 impl Config {
     pub fn load(path: &str) -> Result<Self> {
-        let content = fs::read_to_string(path)
-            .context(format!("Failed to read config file: {}", path))?;
+        let content =
+            fs::read_to_string(path).context(format!("Failed to read config file: {}", path))?;
 
-        let mut config: Config = serde_json::from_str(&content)
-            .context("Failed to parse config.json")?;
+        let mut config: Config =
+            serde_json::from_str(&content).context("Failed to parse config.json")?;
 
         // If WEBCAL_KEY environment variable is set, use it instead of config.json key
         if let Ok(env_key) = std::env::var("WEBCAL_KEY") {
@@ -57,7 +57,8 @@ impl Config {
         }
 
         // Pre-compute the calendar map
-        config.calendar_map = config.calendars
+        config.calendar_map = config
+            .calendars
             .iter()
             .map(|group| (group.name.clone(), group.calendars.clone()))
             .collect();

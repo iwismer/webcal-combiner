@@ -147,7 +147,9 @@ fn calendar_response(req_headers: &HeaderMap, filename: &str, calendar_data: Str
     );
     headers.insert(
         header::CONTENT_DISPOSITION,
-        format!("attachment; filename={}", filename).parse().unwrap(),
+        format!("attachment; filename={}", filename)
+            .parse()
+            .unwrap(),
     );
 
     (StatusCode::OK, headers, calendar_data).into_response()

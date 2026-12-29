@@ -30,7 +30,11 @@ impl CalendarService {
             None
         };
 
-        Self { client, cache, config }
+        Self {
+            client,
+            cache,
+            config,
+        }
     }
 
     async fn fetch_calendar(&self, url: &str) -> Result<String> {
@@ -57,7 +61,10 @@ impl CalendarService {
             anyhow::bail!("HTTP error: {} for URL: {}", status, url);
         }
 
-        let body = response.text().await.context("Failed to read response body")?;
+        let body = response
+            .text()
+            .await
+            .context("Failed to read response body")?;
 
         // Store in cache if enabled
         if let Some(ref cache) = self.cache {
@@ -98,10 +105,7 @@ impl CalendarService {
         Ok(combine_fetched_calendars(name, &fetched_calendars))
     }
 
-    pub async fn combine_all_calendars(
-        &self,
-        calendars: &[SourceCalendar],
-    ) -> Result<String> {
+    pub async fn combine_all_calendars(&self, calendars: &[SourceCalendar]) -> Result<String> {
         self.generate_combined_calendar("all-calendars", calendars)
             .await
     }
@@ -147,7 +151,8 @@ pub fn combine_fetched_calendars(name: &str, fetched_calendars: &[(String, Strin
             let new_event_text = if let Some(summary_match) = re_summary.captures(event_text) {
                 let params = summary_match.get(1).map(|m| m.as_str()).unwrap_or("");
                 let original_summary = summary_match.get(2).unwrap().as_str().trim();
-                let new_summary = format!("SUMMARY{}:{} [{}]", params, original_summary, source_name);
+                let new_summary =
+                    format!("SUMMARY{}:{} [{}]", params, original_summary, source_name);
                 event_text.replacen(summary_match.get(0).unwrap().as_str(), &new_summary, 1)
             } else {
                 event_text.to_string()

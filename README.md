@@ -12,11 +12,12 @@
 
 ## Usage
 
-1. Copy `config.json.example` to `config.json`  
-:warning: If the calendar starts with `webcal://` you will need to change it to `https://`
-1. Edit `config.json` to add a `name` and `url` for each webcal
-1. Run service: `docker-compose up -d --build`
-1. Test by going to http://localhost:8080/calendar
+1. Copy `config.json.example` to `config.json`
+   - :warning: If the calendar starts with `webcal://`, change it to `https://`
+2. Edit `config.json` to add a `name` and `url` for each webcal.
+   - Optional fields: `server_port` (default `5000`), `cache_ttl_seconds` (default `300`), `request_timeout_seconds` (default `30`).
+3. Run the service: `docker compose up -d --build`
+4. Test by visiting `http://localhost:8080/calendar/<key>/all-calendars` (replace `<key>` with the `key` from `config.json` or `WEBCAL_KEY`).
 
 You should see the combined calendar output starting with `BEGIN:VCALENDAR` with all the events from each calendar, prefixed with the expected `name`. Host this on a public URL and you can subscribe to it from Google Calendar, etc:
 
@@ -26,27 +27,35 @@ You can check that the output is valid here: https://icalendar.org/validator.htm
 
 ## New Features (Rust Version)
 
-- **Optional Caching**: Set `ENABLE_CACHE=true` to enable 5-minute TTL caching
+- **Optional Caching**: Set `ENABLE_CACHE=true` (also accepts `1`, `yes`, `on`) to enable caching with a TTL controlled by `cache_ttl_seconds` (default 300 seconds)
 - **Secure Key Management**: Use `WEBCAL_KEY` environment variable instead of config.json
-- **Parallel Fetching**: All calendars fetched concurrently for better performance
-- **Better Logging**: Control verbosity with `RUST_LOG` (trace, debug, info, warn, error)
+- **Parallel Fetching**: All calendars fetched concurrently, cancelling remaining requests if one fails
+- **Better Logging**: Control verbosity with `RUST_LOG` (trace, debug, info, warn, error); upstream URLs are redacted in logs and errors
+- **Standards-friendly Output**: Deterministic timezone ordering, per-source UID namespacing, case-insensitive calendar parsing, and RFC 5545 75-octet line folding
+
+## Security Note
+
+`GET /listing` is intentionally unauthenticated and displays configured source calendar URLs, which may include access tokens. Keep the service behind an authenticating reverse proxy such as Authelia, or restrict access to `/listing` at the proxy.
 
 ## NOTES
 
 1. By default, calendars are re-downloaded on every request (no caching). Enable with `ENABLE_CACHE=true` if desired.
-1. Google Calendar does not poll frequently, seems to be every ~12 hours or so, which is annoying when there's a change and you want it to show up
+2. Google Calendar does not poll frequently, seems to be every ~12 hours or so, which is annoying when there's a change and you want it to show up.
 
 ## Running without Docker
 
 ### Prerequisites
-Install Rust: https://rustup.rs/
+
+Install Rust (1.89 or newer): https://rustup.rs/
 
 ### Development
+
 ```bash
 cargo run
 ```
 
 ### Production
+
 ```bash
 cargo build --release
 ./target/release/webcal-combiner
@@ -55,4 +64,4 @@ cargo build --release
 ---
 
 This code was originally forked from: <https://github.com/jessejoe/webcal-combiner> which is licensed MIT.
-I also switched to use `icalendar` instead of `ics` after running into bugs in `ics` and seeing how to use `icalendar` in https://github.com/LukasForst/camerge which is also MIT.
+The legacy Python implementation used `icalendar` (see https://github.com/LukasForst/camerge, also MIT) before being replaced by the line-based Rust merger; Python sources remain available in git history.

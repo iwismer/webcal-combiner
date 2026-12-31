@@ -1,12 +1,5 @@
-# Python files (no longer needed)
-*.py
-__pycache__/
-*.pyc
-requirements.txt
-
 # Rust build artifacts
 target/
-Cargo.lock
 
 # Git
 .git/

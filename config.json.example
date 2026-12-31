@@ -1,6 +1,9 @@
 {
   "key": "foobar",
   "url": "https://cal.example.com",
+  "server_port": 5000,
+  "cache_ttl_seconds": 300,
+  "request_timeout_seconds": 30,
   "calendars": [
     {
       "name": "Hockey",

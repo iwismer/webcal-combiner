@@ -3,7 +3,7 @@ mod config;
 
 use axum::{
     extract::{Path, State},
-    http::{header, HeaderMap, StatusCode},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
     Router,
@@ -32,7 +32,6 @@ async fn main() {
         .with(tracing_subscriber::fmt::layer())
         .init();
 
-    // Load configuration
     let config = match Config::load("config.json") {
         Ok(config) => {
             tracing::info!("Configuration loaded successfully");
@@ -45,13 +44,13 @@ async fn main() {
     };
 
     // Check if caching is enabled
-    let enable_cache = std::env::var("ENABLE_CACHE")
-        .unwrap_or_else(|_| "false".to_string())
-        .parse::<bool>()
-        .unwrap_or(false);
+    let enable_cache = env_flag("ENABLE_CACHE", false);
 
     if enable_cache {
-        tracing::info!("Calendar caching is ENABLED (5 minute TTL)");
+        tracing::info!(
+            "Calendar caching is ENABLED ({} second TTL)",
+            config.cache_ttl_seconds
+        );
     } else {
         tracing::info!("Calendar caching is DISABLED");
     }
@@ -91,9 +90,59 @@ async fn main() {
 
     tracing::info!("Server listening on {}", addr);
 
-    if let Err(e) = axum::serve(listener, app).await {
+    if let Err(e) = axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await
+    {
         tracing::error!("Server failed to start: {:?}", e);
         std::process::exit(1);
+    }
+}
+
+fn env_flag(name: &str, default: bool) -> bool {
+    match std::env::var(name) {
+        Ok(value) => match value.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" | "on" => true,
+            "false" | "0" | "no" | "off" => false,
+            _ => {
+                tracing::warn!("Ignoring invalid boolean value for {}: {:?}", name, value);
+                default
+            }
+        },
+        Err(_) => default,
+    }
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        match tokio::signal::ctrl_c().await {
+            Ok(()) => {}
+            Err(err) => {
+                tracing::error!("Failed to install Ctrl+C handler: {}", err);
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(err) => {
+                tracing::error!("Failed to install SIGTERM handler: {}", err);
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
     }
 }
 
@@ -127,29 +176,57 @@ async fn listing(State(state): State<AppState>) -> impl IntoResponse {
     )
 }
 
-fn calendar_response(req_headers: &HeaderMap, filename: &str, calendar_data: String) -> Response {
-    let etag = calendar::compute_etag(&calendar_data);
-    let mut headers = HeaderMap::new();
-    headers.insert(header::ETAG, etag.parse().unwrap());
-
-    if let Some(inm) = req_headers
-        .get(header::IF_NONE_MATCH)
-        .and_then(|v| v.to_str().ok())
-    {
-        if calendar::etag_matches(inm, &etag) {
-            return (StatusCode::NOT_MODIFIED, headers).into_response();
+fn sanitize_filename(filename: &str) -> String {
+    let stem = filename
+        .strip_suffix(".ics")
+        .or_else(|| filename.strip_suffix(".ICS"))
+        .unwrap_or(filename);
+    let mut sanitized = String::with_capacity(stem.len().min(96));
+    for ch in stem.chars() {
+        if sanitized.len() >= 96 {
+            break;
+        }
+        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.') {
+            sanitized.push(ch);
+        } else {
+            sanitized.push('_');
         }
     }
 
+    let trimmed = sanitized.trim_matches(|ch| ch == '.' || ch == '_');
+    if trimmed.is_empty() {
+        return "calendar.ics".to_string();
+    }
+    format!("{}.ics", trimmed)
+}
+
+fn calendar_response(req_headers: &HeaderMap, filename: &str, calendar_data: String) -> Response {
+    let etag = calendar::compute_etag(&calendar_data);
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::ETAG,
+        HeaderValue::from_str(&etag).expect("hex ETag is a valid header value"),
+    );
+
+    if req_headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .any(|inm| calendar::etag_matches(inm, &etag))
+    {
+        return (StatusCode::NOT_MODIFIED, headers).into_response();
+    }
+
+    let safe_filename = sanitize_filename(filename);
+    let content_disposition = format!("attachment; filename=\"{}\"", safe_filename);
     headers.insert(
         header::CONTENT_TYPE,
-        "text/calendar; charset=utf-8".parse().unwrap(),
+        HeaderValue::from_static("text/calendar; charset=utf-8"),
     );
     headers.insert(
         header::CONTENT_DISPOSITION,
-        format!("attachment; filename={}", filename)
-            .parse()
-            .unwrap(),
+        HeaderValue::from_str(&content_disposition)
+            .unwrap_or_else(|_| HeaderValue::from_static("attachment; filename=\"calendar.ics\"")),
     );
 
     (StatusCode::OK, headers, calendar_data).into_response()
@@ -200,7 +277,8 @@ async fn get_calendar(
                     .await
                 {
                     Ok(calendar_data) => {
-                        calendar_response(&req_headers, "calendar.ics", calendar_data)
+                        let filename = format!("{}.ics", cal_name);
+                        calendar_response(&req_headers, &filename, calendar_data)
                     }
                     Err(e) => {
                         tracing::error!("Failed to generate calendar '{}': {:?}", cal_name, e);
@@ -218,5 +296,24 @@ async fn get_calendar(
             )
                 .into_response(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_filename_handles_extension_fallback_and_truncation() {
+        assert_eq!(sanitize_filename("all-calendars.ics"), "all-calendars.ics");
+        assert_eq!(sanitize_filename("!!!.ics"), "calendar.ics");
+        assert_eq!(sanitize_filename("...ics"), "calendar.ics");
+        assert_eq!(sanitize_filename("My Cal/endar.ics"), "My_Cal_endar.ics");
+        assert_eq!(sanitize_filename("Calendar"), "Calendar.ics");
+
+        let long = format!("{}.ics", "a".repeat(150));
+        let out = sanitize_filename(&long);
+        assert_eq!(out.len(), 100);
+        assert!(out.ends_with(".ics"));
     }
 }

@@ -2,19 +2,19 @@
 
 ## Overview
 
-This application has been migrated from Python to Rust to significantly reduce memory usage while maintaining identical functionality.
+This application has been migrated from Python to Rust to significantly reduce memory usage while maintaining equivalent functionality.
 
 ## What Changed
 
 ### Technology Stack
-- **Language**: Python 3 → Rust 1.75+
+- **Language**: Python 3 → Rust 1.89+
 - **Web Framework**: Flask + Gunicorn → Axum (async)
 - **HTTP Client**: requests → reqwest (async)
-- **iCalendar Parser**: icalendar (Python) → icalendar (Rust)
+- **iCalendar Handling**: icalendar (Python) → line-based string merger in Rust
 - **Runtime**: CPython → Native binary
 
 ### Performance Improvements
-- **Memory Usage**: ~40-60% reduction compared to Python
+- **Memory Usage**: ~85-90% reduction compared to Python
 - **Binary Size**: ~4.2 MB optimized binary vs ~50+ MB Python environment
 - **Docker Image**: ~20 MB vs ~150+ MB (Python base image)
 - **Startup Time**: Near-instant vs 1-2 seconds
@@ -24,9 +24,10 @@ This application has been migrated from Python to Rust to significantly reduce m
 
 #### 1. Optional Caching (NEW)
 ```bash
-# Enable 5-minute TTL cache to reduce redundant fetches
+# Enable caching to reduce redundant fetches (TTL configured via cache_ttl_seconds)
 ENABLE_CACHE=true
 ```
+`ENABLE_CACHE` also accepts `1`, `yes`, and `on` (case-insensitive); `false`, `0`, `no`, and `off` disable it.
 
 #### 2. Environment Variable Key Override (NEW)
 ```bash
@@ -37,7 +38,8 @@ WEBCAL_KEY=your-secret-key
 #### 3. Security Improvements
 - Constant-time key comparison (prevents timing attacks)
 - Support for environment variable keys (avoid storing in config.json)
-- Modern security headers
+- Upstream URLs redacted in logs and error responses
+- Runs as a non-root user in Docker; only the `Server` response header is set
 
 #### 4. Better Logging
 ```bash
@@ -47,14 +49,14 @@ RUST_LOG=debug  # Options: trace, debug, info, warn, error
 
 ## What Stayed the Same
 
-### API Endpoints (100% Compatible)
+### API Endpoints
 - `GET /` - Health check
-- `GET /listing` - List all calendars
+- `GET /listing` - List all calendars (unauthenticated; output format changed and no longer prints the key)
 - `GET /calendar/<key>/<cal_name>` - Get combined calendar
 - `GET /calendar/<key>/all-calendars` - Get all calendars combined
 
 ### Configuration Format
-The `config.json` format is **identical** - no changes needed:
+The `config.json` format is **compatible** - existing configs work without changes:
 ```json
 {
   "key": "your-secret-key",
@@ -62,6 +64,7 @@ The `config.json` format is **identical** - no changes needed:
   "calendars": [...]
 }
 ```
+Optional fields `server_port` (default `5000`), `cache_ttl_seconds` (default `300`), and `request_timeout_seconds` (default `30`) may also be set.
 
 ### Docker Setup
 - Same port mapping: `8080:5000`
@@ -70,6 +73,9 @@ The `config.json` format is **identical** - no changes needed:
 
 ### Behavior
 - Event summary prefixes: `[source_name]` format preserved
+- Event UIDs are namespaced per source calendar to avoid collisions
+- Output is deterministic (timezones sorted) and folded to RFC 5545's 75-octet limit
+- Calendar properties are parsed case-insensitively
 - Error handling: Fail-fast if any source calendar fails (identical to Python)
 - No caching by default (opt-in with `ENABLE_CACHE`)
 
@@ -79,9 +85,9 @@ The `config.json` format is **identical** - no changes needed:
 
 1. **Rebuild the container:**
    ```bash
-   docker-compose down
-   docker-compose build
-   docker-compose up -d
+   docker compose down
+   docker compose build
+   docker compose up -d
    ```
 
 2. **Optional: Enable caching**
@@ -95,6 +101,7 @@ The `config.json` format is **identical** - no changes needed:
    ```bash
    curl http://localhost:8080/
    curl http://localhost:8080/listing
+   curl http://localhost:8080/calendar/<key>/all-calendars
    ```
 
 ### If Running Locally
@@ -120,10 +127,15 @@ The `config.json` format is **identical** - no changes needed:
 - Ensure `config.json` is in the working directory
 - For Docker: verify volume mount in docker-compose.yml
 
-### "Failed to parse calendar"
-- The Rust iCalendar parser is stricter than Python
-- Check that source calendars are valid iCal format
+### "Failed to parse config.json" or configuration validation errors
+- Check that the JSON is valid and that group/source names are non-empty and unique
+- Source calendar URLs must be non-empty
 - Check logs with `RUST_LOG=debug` for detailed error messages
+
+### Missing or malformed events
+- The Rust service does not validate upstream iCalendar payloads; malformed source calendars may yield missing or unusual events
+- Check that source calendars are valid iCal format (for example with https://icalendar.org/validator.html)
+- Check logs with `RUST_LOG=debug` for fetch errors and HTTP status codes
 
 ### Memory Usage Still High?
 - Enable caching: `ENABLE_CACHE=true`
@@ -132,17 +144,17 @@ The `config.json` format is **identical** - no changes needed:
 
 ## Rollback to Python
 
-If you need to rollback:
+The legacy Python source files were removed in the Rust version; they can be restored from the commit before the migration.
 
 1. **Restore old files:**
    ```bash
-   git checkout HEAD~1 -- Dockerfile docker-compose.yml
+   git checkout 4e2e638^ -- Dockerfile docker-compose.yml app.py combine_calendars.py requirements.txt
    ```
 
 2. **Rebuild:**
    ```bash
-   docker-compose build
-   docker-compose up -d
+   docker compose build
+   docker compose up -d
    ```
 
 ## Performance Comparison
@@ -161,6 +173,6 @@ If you need to rollback:
 
 ## Questions?
 
-- Check the application logs: `docker-compose logs -f webcal-combiner`
-- Enable debug logging: `RUST_LOG=debug docker-compose up`
+- Check the application logs: `docker compose logs -f webcal-combiner`
+- Enable debug logging: `RUST_LOG=debug docker compose up`
 - Compare behavior with Python version by checking out previous commits

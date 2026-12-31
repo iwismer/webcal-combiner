@@ -1,5 +1,3 @@
-version: "3.7"
-
 services:
     webcal-combiner:
         image: webcal-combiner
@@ -7,10 +5,17 @@ services:
         build:
             context: .
             dockerfile: Dockerfile
+        restart: unless-stopped
         ports:
             - "8080:5000"
         volumes:
             - ./config.json:/app/config.json:ro
+        healthcheck:
+            test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:5000/"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 5s
         environment:
             # Optional: Override the key from config.json
             # - WEBCAL_KEY=your-secret-key

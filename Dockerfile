@@ -9,17 +9,14 @@ ENV OPENSSL_STATIC=1
 
 WORKDIR /build
 
-# Copy manifests and build dependencies first to maximize layer caching
+# Copy manifests and source code, using BuildKit cache mounts for Cargo
 COPY Cargo.toml Cargo.lock ./
-RUN mkdir src && \
-    echo 'fn main() {}' > src/main.rs && \
-    cargo build --release --locked && \
-    rm -rf src target/release/webcal-combiner target/release/deps/webcal_combiner* \
-        target/release/.fingerprint/webcal-combiner-* target/release/incremental
-
-# Copy source code and build the final binary
 COPY src ./src
-RUN cargo build --release --locked
+RUN --mount=type=cache,target=/usr/local/cargo/registry/cache \
+    --mount=type=cache,target=/usr/local/cargo/registry/index \
+    --mount=type=cache,target=/build/target \
+    cargo build --release --locked && \
+    cp target/release/webcal-combiner /usr/local/bin/webcal-combiner
 
 # Runtime stage
 FROM alpine:3.25.1
@@ -32,7 +29,7 @@ RUN apk add --no-cache ca-certificates && \
 WORKDIR /app
 
 # Copy the binary from builder
-COPY --from=builder --chown=app:app /build/target/release/webcal-combiner /app/webcal-combiner
+COPY --from=builder --chown=app:app /usr/local/bin/webcal-combiner /app/webcal-combiner
 
 # Expose port
 EXPOSE 5000
